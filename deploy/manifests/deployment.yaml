@@ -107,8 +107,12 @@ spec:
       containers:
         - name: webhook
           image: ghcr.io/ptoal/cert-manager-webhook-dnsmadeeasy:latest
+          args:
+            - --tls-cert-file=/tls/tls.crt
+            - --tls-private-key-file=/tls/tls.key
+            - --secure-port=8443
           ports:
-            - containerPort: 443
+            - containerPort: 8443
               name: https
               protocol: TCP
           env:
