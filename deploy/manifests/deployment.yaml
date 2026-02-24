@@ -1,0 +1,198 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cert-manager-webhook-dnsmadeeasy
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cert-manager-webhook-dnsmadeeasy
+  namespace: cert-manager-webhook-dnsmadeeasy
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cert-manager-webhook-dnsmadeeasy
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["flowcontrol.apiserver.k8s.io"]
+    resources: ["flowschemas", "prioritylevelconfigurations"]
+    verbs: ["list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cert-manager-webhook-dnsmadeeasy
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cert-manager-webhook-dnsmadeeasy
+subjects:
+  - kind: ServiceAccount
+    name: cert-manager-webhook-dnsmadeeasy
+    namespace: cert-manager-webhook-dnsmadeeasy
+---
+# Grant cert-manager permission to create tokenreviews and subjectaccessreviews
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cert-manager-webhook-dnsmadeeasy:auth-delegator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: cert-manager-webhook-dnsmadeeasy
+    namespace: cert-manager-webhook-dnsmadeeasy
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cert-manager-webhook-dnsmadeeasy:webhook-authentication-reader
+  namespace: kube-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: extension-apiserver-authentication-reader
+subjects:
+  - kind: ServiceAccount
+    name: cert-manager-webhook-dnsmadeeasy
+    namespace: cert-manager-webhook-dnsmadeeasy
+---
+# Grant cert-manager permission to use the webhook solver
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cert-manager-webhook-dnsmadeeasy:domain-solver
+  labels:
+    app: cert-manager-webhook-dnsmadeeasy
+rules:
+  - apiGroups: ["acme.toal.ca"]
+    resources: ["*"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cert-manager-webhook-dnsmadeeasy:domain-solver
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cert-manager-webhook-dnsmadeeasy:domain-solver
+subjects:
+  - kind: ServiceAccount
+    name: cert-manager
+    namespace: cert-manager
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cert-manager-webhook-dnsmadeeasy
+  namespace: cert-manager-webhook-dnsmadeeasy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cert-manager-webhook-dnsmadeeasy
+  template:
+    metadata:
+      labels:
+        app: cert-manager-webhook-dnsmadeeasy
+    spec:
+      serviceAccountName: cert-manager-webhook-dnsmadeeasy
+      containers:
+        - name: webhook
+          image: ghcr.io/ptoal/cert-manager-webhook-dnsmadeeasy:latest
+          ports:
+            - containerPort: 443
+              name: https
+              protocol: TCP
+          env:
+            - name: GROUP_NAME
+              value: acme.toal.ca
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: https
+              scheme: HTTPS
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: https
+              scheme: HTTPS
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: certs
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        - name: certs
+          secret:
+            secretName: cert-manager-webhook-dnsmadeeasy-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cert-manager-webhook-dnsmadeeasy
+  namespace: cert-manager-webhook-dnsmadeeasy
+spec:
+  type: ClusterIP
+  ports:
+    - port: 443
+      targetPort: https
+      protocol: TCP
+      name: https
+  selector:
+    app: cert-manager-webhook-dnsmadeeasy
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: cert-manager-webhook-dnsmadeeasy-tls
+  namespace: cert-manager-webhook-dnsmadeeasy
+spec:
+  secretName: cert-manager-webhook-dnsmadeeasy-tls
+  duration: 8760h
+  renewBefore: 720h
+  issuerRef:
+    name: cert-manager-webhook-dnsmadeeasy-selfsign
+    kind: Issuer
+  dnsNames:
+    - cert-manager-webhook-dnsmadeeasy
+    - cert-manager-webhook-dnsmadeeasy.cert-manager-webhook-dnsmadeeasy
+    - cert-manager-webhook-dnsmadeeasy.cert-manager-webhook-dnsmadeeasy.svc
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: cert-manager-webhook-dnsmadeeasy-selfsign
+  namespace: cert-manager-webhook-dnsmadeeasy
+spec:
+  selfSigned: {}
+---
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1alpha1.acme.toal.ca
+spec:
+  group: acme.toal.ca
+  groupPriorityMinimum: 1000
+  versionPriority: 15
+  service:
+    name: cert-manager-webhook-dnsmadeeasy
+    namespace: cert-manager-webhook-dnsmadeeasy
+  version: v1alpha1
+  insecureSkipTLSVerify: true
